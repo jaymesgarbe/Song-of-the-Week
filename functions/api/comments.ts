@@ -15,9 +15,19 @@ const LINK_RE = /(https?:\/\/|www\.)|\b[a-z0-9-]+\.(com|net|org|io|co|xyz|ru|inf
 // Collapse whitespace, strip control characters (keeps newlines in comment bodies)
 function clean(value: unknown, keepNewlines = false): string {
   if (typeof value !== 'string') return '';
-  let s = value.normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+  let s = value.normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩]/g, '');
   s = keepNewlines ? s.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n') : s.replace(/\s+/g, ' ');
   return s.trim();
+}
+
+/** Optional reader score: 0–10 in tenths. Returns null if blank, undefined if invalid. */
+function parseRating(raw: unknown): number | null | undefined {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return null;
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(n) || n < 0 || n > 10) return undefined;
+  const tenths = Math.round(n * 10);
+  if (Math.abs(n * 10 - tenths) > 1e-9) return undefined; // more than one decimal
+  return tenths / 10;
 }
 
 // GET /api/comments?week=88 -> public fields only
@@ -26,7 +36,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!week) return error('A valid week number is required.', 400);
 
   const { results } = await env.DB.prepare(
-    `SELECT id, display_name, body, created_at
+    `SELECT id, display_name, body, rating, created_at
        FROM comments
       WHERE week = ? AND status = 'visible'
       ORDER BY created_at ASC`,
@@ -51,18 +61,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // Only the current week accepts comments; archived weeks are read-only.
   const currentWeek = await getCurrentWeek(request, env);
-  if (currentWeek === null) return error("Comments are unavailable right now. Try again in a minute.", 503);
+  if (currentWeek === null) return error('Comments are unavailable right now. Try again in a minute.', 503);
   if (week !== currentWeek) return error('Comments closed when this week was archived.', 403);
 
   const displayName = clean(payload.display_name) || 'Anonymous';
   const privateName = clean(payload.private_name) || null;
   const body = clean(payload.body, true);
+  const rating = parseRating(payload.rating);
 
   if (!body) return error('Write a comment before posting.', 400);
   if (body.length > LIMITS.body) return error(`Comments can be up to ${LIMITS.body} characters.`, 400);
   if (displayName.length > LIMITS.displayName) return error(`Names can be up to ${LIMITS.displayName} characters.`, 400);
   if (privateName && privateName.length > LIMITS.privateName) return error(`Real name can be up to ${LIMITS.privateName} characters.`, 400);
   if (LINK_RE.test(body) || LINK_RE.test(displayName)) return error("Links aren't allowed in comments. Remove the link and post again.", 400);
+  if (rating === undefined) return error('Scores go from 0 to 10, with at most one decimal (like 8.5).', 400);
 
   // 1. Turnstile verification
   const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -105,11 +117,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // 3. Insert; live immediately
   const comment = await env.DB.prepare(
-    `INSERT INTO comments (week, display_name, private_name, body, ip_hash)
-     VALUES (?, ?, ?, ?, ?)
-     RETURNING id, display_name, body, created_at`,
+    `INSERT INTO comments (week, display_name, private_name, body, rating, ip_hash)
+     VALUES (?, ?, ?, ?, ?, ?)
+     RETURNING id, display_name, body, rating, created_at`,
   )
-    .bind(week, displayName, privateName, body, ipHash)
+    .bind(week, displayName, privateName, body, rating, ipHash)
     .first();
 
   return json({ comment }, 201);

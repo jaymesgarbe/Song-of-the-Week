@@ -21,6 +21,7 @@ import Base from '../layouts/Base.astro';
             <th scope="col">Shown as</th>
             <th scope="col">Real name</th>
             <th scope="col">Comment</th>
+            <th scope="col">Score</th>
             <th scope="col">Posted</th>
             <th scope="col">Status</th>
           </tr>
@@ -34,7 +35,7 @@ import Base from '../layouts/Base.astro';
 <script>
   type AdminComment = {
     id: number; week: number; display_name: string; private_name: string | null;
-    body: string; ip_hash: string; status: 'visible' | 'hidden'; created_at: string;
+    body: string; rating: number | null; ip_hash: string; status: 'visible' | 'hidden'; created_at: string;
   };
 
   const rows = document.getElementById('admin-rows')!;
@@ -83,6 +84,7 @@ import Base from '../layouts/Base.astro';
         cell(c.display_name),
         cell(c.private_name ?? ''),
         cell(c.body),
+        cell(c.rating == null ? '' : Number(c.rating).toFixed(1)),
         cell(new Date(c.created_at).toLocaleString()),
         actions,
       );

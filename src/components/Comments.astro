@@ -32,6 +32,11 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
     </label>
 
     <label>
+      Your score <span class="muted">(optional, 0–10)</span>
+      <input name="rating" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="8.5" />
+    </label>
+
+    <label>
       Comment
       <textarea name="body" required maxlength="2000" rows="5"></textarea>
     </label>
@@ -41,7 +46,7 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
     <button type="submit">Post comment</button>
     <p class="form-error" role="alert" hidden></p>
     <p class="privacy muted">
-      Only your chosen name and comment are public. Your real name, if given, is visible only to me.
+      Only your chosen name, score and comment are public. Your real name, if given, is visible only to me.
       Links aren't allowed in comments.
     </p>
   </form>
@@ -51,7 +56,13 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
 {!closed && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
 
 <script>
-  type PublicComment = { id: number; display_name: string; body: string; created_at: string };
+  type PublicComment = {
+    id: number;
+    display_name: string;
+    body: string;
+    rating: number | null;
+    created_at: string;
+  };
 
   const root = document.querySelector<HTMLElement>('.comments')!;
   const week = Number(root.dataset.week);
@@ -75,6 +86,13 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
     time.textContent = dateFmt.format(new Date(c.created_at));
     time.className = 'muted';
     head.append(name, ' ', time);
+    if (c.rating != null) {
+      const score = document.createElement('span');
+      score.className = 'comment-score';
+      score.textContent = `${Number(c.rating).toFixed(1)}/10`;
+      score.setAttribute('aria-label', `Score: ${Number(c.rating).toFixed(1)} out of 10`);
+      head.append(' ', score);
+    }
     const body = document.createElement('p');
     body.className = 'comment-body';
     body.textContent = c.body;
@@ -104,50 +122,55 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   if (form) setUpForm(form);
 
   function setUpForm(form: HTMLFormElement) {
-  const errorEl = form.querySelector<HTMLParagraphElement>('.form-error')!;
-  const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const errorEl = form.querySelector<HTMLParagraphElement>('.form-error')!;
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
-  function showError(msg: string) {
-    errorEl.textContent = msg;
-    errorEl.hidden = false;
-  }
-
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    errorEl.hidden = true;
-    const fd = new FormData(form);
-    const body = String(fd.get('body') ?? '').trim();
-    if (!body) return showError('Write a comment before posting.');
-    const token = String(fd.get('cf-turnstile-response') ?? '');
-    if (!token) return showError('Complete the verification check, then post again.');
-
-    button.disabled = true;
-    button.textContent = 'Posting…';
-    try {
-      const res = await fetch('/api/comments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          week,
-          display_name: fd.get('display_name'),
-          private_name: fd.get('private_name'),
-          body,
-          turnstile_token: token,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? 'Your comment didn’t post. Try again.');
-      list.append(renderComment(data.comment));
-      updateStatus();
-      form.reset();
-    } catch (err) {
-      showError((err as Error).message);
-    } finally {
-      button.disabled = false;
-      button.textContent = 'Post comment';
-      (window as any).turnstile?.reset();
+    function showError(msg: string) {
+      errorEl.textContent = msg;
+      errorEl.hidden = false;
     }
-  });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorEl.hidden = true;
+      const fd = new FormData(form);
+      const body = String(fd.get('body') ?? '').trim();
+      if (!body) return showError('Write a comment before posting.');
+      const ratingRaw = String(fd.get('rating') ?? '').trim();
+      if (ratingRaw && !/^(10(\.0)?|\d(\.\d)?)$/.test(ratingRaw)) {
+        return showError('Scores go from 0 to 10, with at most one decimal (like 8.5).');
+      }
+      const token = String(fd.get('cf-turnstile-response') ?? '');
+      if (!token) return showError('Complete the verification check, then post again.');
+
+      button.disabled = true;
+      button.textContent = 'Posting…';
+      try {
+        const res = await fetch('/api/comments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            week,
+            display_name: fd.get('display_name'),
+            private_name: fd.get('private_name'),
+            rating: ratingRaw || null,
+            body,
+            turnstile_token: token,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? 'Your comment didn’t post. Try again.');
+        list.append(renderComment(data.comment));
+        updateStatus();
+        form.reset();
+      } catch (err) {
+        showError((err as Error).message);
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Post comment';
+        (window as any).turnstile?.reset();
+      }
+    });
   }
 
   load();
@@ -160,6 +183,16 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   .comment-list :global(.comment:last-child) { border-bottom: 1.5px dashed var(--rule); }
   .comment-list :global(.comment-head) { margin: 0; font-size: 0.9375rem; }
   .comment-list :global(.comment-head strong) { font-family: var(--font-display); font-weight: 400; font-size: 1rem; }
+  .comment-list :global(.comment-score) {
+    display: inline-block;
+    margin-left: 0.25rem;
+    padding: 0 0.4rem;
+    background: var(--ink-a);
+    color: var(--ink);
+    font-weight: 700;
+    font-size: 0.8125rem;
+    transform: rotate(-2deg);
+  }
   .comment-list :global(.comment-body) { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .comment-status { margin: var(--space-2) 0 0; }
   .closed-note { margin: var(--space-4) 0 0; font-weight: 700; }
@@ -173,6 +206,7 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
     padding: 0.4rem 0; border: 0; border-bottom: 2px solid var(--ink);
     background: transparent; border-radius: 0;
   }
+  .comment-form input[type='number'] { max-width: 6rem; }
   .comment-form textarea {
     padding: 0.2rem 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; resize: vertical;
     line-height: 2rem;
