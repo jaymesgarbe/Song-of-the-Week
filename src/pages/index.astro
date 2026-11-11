@@ -12,6 +12,8 @@ const recent = rest.slice(0, 4);
 <Base description={`This week: ${latest.data.title} by ${artistLabel(latest)}.`}>
   <SongEntry entry={latest} />
 
+  <Comments week={latest.data.week} />
+
   {recent.length > 0 && (
     <section aria-labelledby="recent-heading">
       <div class="section-head">
@@ -21,8 +23,6 @@ const recent = rest.slice(0, 4);
       <WeekList weeks={recent} />
     </section>
   )}
-
-  <Comments week={latest.data.week} />
 </Base>
 
 <style>
